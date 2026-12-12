@@ -239,21 +239,38 @@ compiled=("$stage"/sbc/*/*.storyboardc)
   --link "$bundle" "${compiled[@]}" 2>"$out/ibtool.log" || { cat "$out/ibtool.log" >&2; exit 1; }
 python3 "$here/tools/gen-info-plist.py" "$app/ios/Runner/Info.plist" "$stage/icon.plist" "$bundle/Info.plist" \
   "$BUNDLE_ID" "$BUILD_NAME" "$BUILD_NUMBER" "$MIN_IOS" "$ios_sdk" "$families" "$configuration"
-# The rest of the Runner target's Copy Bundle Resources phase: each file lands in
-# the bundle at its project path, keeping any X.lproj directory so localized
-# files (InfoPlist.strings and friends) sit in their locale directory as Xcode
-# assembles them. Storyboards are compiled above; asset catalogs are handled by
-# actool; Flutter's own asset catalogs are never in this phase.
-resources=$(python3 "$here/tools/xcode_settings.py" "$app/ios" --resources)
-while IFS= read -r rel; do
+# The rest of the Runner target's Copy Bundle Resources phase, placed as Xcode
+# places Copy Bundle Resources output: project groups are flattened, so a file
+# lands at the bundle root, and only a localized variant's X.lproj directory is
+# kept (Runner/ru.lproj/InfoPlist.strings -> ru.lproj/InfoPlist.strings,
+# Runner/PrivacyInfo.xcprivacy -> PrivacyInfo.xcprivacy). Copying the project
+# path verbatim instead nests the app's groups into the bundle: the Runner.app/
+# Runner directory then swallows the executable and every later step that
+# touches $bundle/Runner breaks. A folder reference (a blue folder,
+# lastKnownFileType = folder) is copied whole, keeping its name. Storyboards
+# are compiled above; asset catalogs are handled by actool; Flutter's own asset
+# catalogs are never in this phase.
+resources=$(python3 "$here/tools/xcode_settings.py" "$app/ios" --resource-dests)
+copied=
+while IFS=$'\t' read -r rel dest kind; do
   [ -n "$rel" ] || continue
   case $rel in
     *.storyboard | *.xcassets) continue ;;
   esac
   src="$app/ios/$rel"
-  [ -f "$src" ] || continue
-  mkdir -p "$bundle/$(dirname "$rel")"
-  cp "$src" "$bundle/$rel"
+  if [ "$kind" = folder ]; then
+    [ -d "$src" ] || { echo "folder reference $rel is missing under ios/" >&2; exit 1; }
+  else
+    [ -f "$src" ] || continue
+  fi
+  case ",$copied," in
+    *",$dest,"*) echo "two resources map to the same bundle path $dest (from $rel)" >&2; exit 1 ;;
+  esac
+  [ ! -e "$bundle/$dest" ] ||
+    { echo "resource $rel lands at bundle path $dest, which the bundle already has (a directory)" >&2; exit 1; }
+  copied+=",$dest"
+  mkdir -p "$bundle/$(dirname "$dest")"
+  if [ "$kind" = folder ]; then cp -R "$src" "$bundle/$dest"; else cp "$src" "$bundle/$dest"; fi
 done <<<"$resources"
 # The launch screen Info.plist names must be one of them, or the app launches
 # to a black screen.

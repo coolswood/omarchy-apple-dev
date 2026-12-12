@@ -4,6 +4,7 @@
   xcode_settings.py <ios dir> <configuration> NAME...
   xcode_settings.py <ios dir> --flavor FLAVOR
   xcode_settings.py <ios dir> --storyboards
+  xcode_settings.py <ios dir> --resource-dests
 
 The first form prints the value of each NAME on its own line, with its $(VAR)s
 expanded. The configuration is matched ignoring case, as Flutter does; a
@@ -12,7 +13,10 @@ The second prints the Release configuration and the scheme `flutter build ios
 --flavor FLAVOR` builds, one per line, or stops with the schemes and
 configurations the project has when there is no single match. The third prints
 the storyboards the Runner target's Copy Bundle Resources phase lists, relative
-to the ios dir (a localized one under its X.lproj), one per line.
+to the ios dir (a localized one under its X.lproj), one per line. The fourth
+prints one line per Copy Bundle Resources entry: the project-relative path, a
+tab, its bundle-relative destination (see bundle_resource_path below), and,
+for a folder reference, another tab and "folder".
 
 As in Xcode, the target's settings win over the target's xcconfig, then the
 project's settings, then the project's xcconfig, and $(inherited) is the value
@@ -112,6 +116,37 @@ def resources(ios_dir):
     return [path for _ref, path in gen.phase_files(target, "PBXResourcesBuildPhase")]
 
 
+def bundle_resource_path(rel, is_folder=False):
+    """Where one Copy Bundle Resources entry lands in the app bundle, relative to
+    the bundle root — Xcode's rule: project groups are virtual, so a file lands
+    at the bundle root, and only a localized variant's X.lproj directory is kept
+    in front of the name (Runner/ru.lproj/InfoPlist.strings ->
+    ru.lproj/InfoPlist.strings, Runner/PrivacyInfo.xcprivacy ->
+    PrivacyInfo.xcprivacy). A folder reference is copied whole, so it keeps its
+    own name at the bundle root."""
+    parts = rel.split(os.sep)
+    name = parts[-1]
+    if is_folder:
+        return name
+    if len(parts) >= 2 and parts[-2].endswith(".lproj"):
+        return os.path.join(parts[-2], name)
+    return name
+
+
+def resource_destinations(ios_dir):
+    """(project-relative path, bundle-relative destination, is a folder
+    reference) for every entry of the Runner target's Copy Bundle Resources
+    phase. A folder reference (a blue folder, lastKnownFileType = folder) is
+    copied as a whole directory, everything else is a single file."""
+    gen = xcodeproj2xtool.Generator(os.path.join(ios_dir, "Runner.xcodeproj"), "Runner")
+    _oid, target = gen.pick_target()
+    out = []
+    for ref, path in gen.phase_files(target, "PBXResourcesBuildPhase"):
+        is_folder = gen.objs.get(ref, {}).get("lastKnownFileType") == "folder"
+        out.append((path, bundle_resource_path(path, is_folder), is_folder))
+    return out
+
+
 def find_target(gen, target_name):
     """A native target by name. Unlike Generator.pick_target, which only looks
     at application targets, this also finds extension and test targets, whose
@@ -169,14 +204,18 @@ class Settings:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or len(sys.argv) < 4 and sys.argv[2] not in ("--storyboards", "--resources"):
+    if len(sys.argv) < 3 or len(sys.argv) < 4 and sys.argv[2] not in ("--storyboards", "--resources", "--resource-dests"):
         sys.exit("usage: xcode_settings.py <ios dir> <configuration> NAME... | <ios dir> --flavor FLAVOR"
-                 " | <ios dir> --storyboards | <ios dir> --resources")
+                 " | <ios dir> --storyboards | <ios dir> --resources | <ios dir> --resource-dests")
     if sys.argv[2] == "--storyboards":
         print("\n".join(storyboards(sys.argv[1])))
         sys.exit()
     if sys.argv[2] == "--resources":
         print("\n".join(resources(sys.argv[1])))
+        sys.exit()
+    if sys.argv[2] == "--resource-dests":
+        for path, dest, is_folder in resource_destinations(sys.argv[1]):
+            print(f"{path}\t{dest}" + ("\tfolder" if is_folder else ""))
         sys.exit()
     if sys.argv[2] == "--flavor":
         print("\n".join(flavor_configuration(sys.argv[1], sys.argv[3])))
