@@ -261,7 +261,8 @@ while IFS=$'\t' read -r rel dest kind; do
   if [ "$kind" = folder ]; then
     [ -d "$src" ] || { echo "folder reference $rel is missing under ios/" >&2; exit 1; }
   else
-    [ -f "$src" ] || continue
+    # Skipping a missing file would ship a bundle without it; Xcode fails the build instead.
+    [ -f "$src" ] || { echo "resource $rel is in Copy Bundle Resources but is missing under ios/" >&2; exit 1; }
   fi
   case ",$copied," in
     *",$dest,"*) echo "two resources map to the same bundle path $dest (from $rel)" >&2; exit 1 ;;
