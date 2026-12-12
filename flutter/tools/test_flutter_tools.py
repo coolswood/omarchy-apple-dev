@@ -63,6 +63,70 @@ class Schemes(unittest.TestCase):
             self.assertEqual(xs.schemes(tmp), ["App", "Dev"])
 
 
+class BundleResourcePath(unittest.TestCase):
+    def test_project_groups_flatten_to_the_bundle_root(self):
+        f = xs.bundle_resource_path
+        self.assertEqual(f("Runner/PrivacyInfo.xcprivacy"), "PrivacyInfo.xcprivacy")
+        self.assertEqual(f("GoogleService-Info.plist"), "GoogleService-Info.plist")
+        self.assertEqual(f("Flutter/AppFrameworkInfo.plist"), "AppFrameworkInfo.plist")
+
+    def test_a_localized_variant_keeps_its_lproj_directory(self):
+        f = xs.bundle_resource_path
+        self.assertEqual(f("Runner/ru.lproj/InfoPlist.strings"), "ru.lproj/InfoPlist.strings")
+        self.assertEqual(f("Runner/pt-BR.lproj/Main.strings"), "pt-BR.lproj/Main.strings")
+        self.assertEqual(f("Base.lproj/LaunchScreen.storyboard"), "Base.lproj/LaunchScreen.storyboard")
+
+    def test_a_folder_reference_keeps_its_own_name(self):
+        self.assertEqual(xs.bundle_resource_path("Runner/MyFolder", is_folder=True), "MyFolder")
+        self.assertEqual(xs.bundle_resource_path("Vendor/Data", is_folder=True), "Data")
+
+
+def write_pbxproj(ios_dir):
+    """A minimal Runner project whose Copy Bundle Resources phase carries the
+    shapes build.sh has to place: a group-nested file, a localized variant
+    group, a folder reference and root-level files."""
+    proj = Path(ios_dir) / "Runner.xcodeproj"
+    proj.mkdir(parents=True)
+    (proj / "project.pbxproj").write_text("""// !$*UTF8*$!
+{
+	objects = {
+		MAIN = {isa = PBXGroup; children = (F_PRIV, F_VG, F_FOLDER, F_GS, F_APPF); sourceTree = "<group>"; };
+		F_PRIV = {isa = PBXFileReference; path = "Runner/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		F_RU = {isa = PBXFileReference; path = "ru.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		F_EN = {isa = PBXFileReference; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		F_VG = {isa = PBXVariantGroup; children = (F_RU, F_EN); name = "InfoPlist.strings"; sourceTree = "<group>"; };
+		F_FOLDER = {isa = PBXFileReference; path = "Runner/MyFolder"; lastKnownFileType = folder; sourceTree = "<group>"; };
+		F_GS = {isa = PBXFileReference; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		F_APPF = {isa = PBXFileReference; path = "Flutter/AppFrameworkInfo.plist"; sourceTree = "<group>"; };
+		B1 = {isa = PBXBuildFile; fileRef = F_PRIV; };
+		B2 = {isa = PBXBuildFile; fileRef = F_RU; };
+		B3 = {isa = PBXBuildFile; fileRef = F_EN; };
+		B4 = {isa = PBXBuildFile; fileRef = F_FOLDER; };
+		B5 = {isa = PBXBuildFile; fileRef = F_GS; };
+		B6 = {isa = PBXBuildFile; fileRef = F_APPF; };
+		RES = {isa = PBXResourcesBuildPhase; files = (B1, B2, B3, B4, B5, B6); };
+		TGT = {isa = PBXNativeTarget; name = Runner; productType = "com.apple.product-type.application"; buildPhases = (RES); };
+		ROOT = {isa = PBXProject; targets = (TGT); };
+	};
+	rootObject = ROOT;
+}
+""")
+
+
+class ResourceDestinations(unittest.TestCase):
+    def test_group_files_flatten_and_variants_and_folder_refs_keep_their_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_pbxproj(tmp)
+            self.assertEqual(xs.resource_destinations(tmp), [
+                ("Runner/PrivacyInfo.xcprivacy", "PrivacyInfo.xcprivacy", False),
+                ("ru.lproj/InfoPlist.strings", "ru.lproj/InfoPlist.strings", False),
+                ("en.lproj/InfoPlist.strings", "en.lproj/InfoPlist.strings", False),
+                ("Runner/MyFolder", "MyFolder", True),
+                ("GoogleService-Info.plist", "GoogleService-Info.plist", False),
+                ("Flutter/AppFrameworkInfo.plist", "AppFrameworkInfo.plist", False),
+            ])
+
+
 class SettingsValue(unittest.TestCase):
     def test_an_unresolved_setting_exits_rather_than_ship_a_lie(self):
         self.assertEqual(ge.settings_value(FakeSettings({"X": "v"}), "X", "ext"), "v")
