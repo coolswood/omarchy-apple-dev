@@ -2,7 +2,7 @@
 
 This guide takes a new user from a fresh Omarchy install to an app build in
 TestFlight. Each step names the command to run and what you should see. The
-README has the details and FINDINGS.md has the reasons.
+README has the details.
 
 What you need:
 
@@ -76,15 +76,22 @@ whole project; cross-file results appear when that ends.
    directory. It installs and starts the app. With `--lldb` it installs the
    app, mounts the developer disk image, copies the phone's Swift runtime once
    (a few GB) and attaches LLDB, so `frame variable` shows Swift values.
+   `p`, `po` and `expression` evaluate Swift too: LLDB runs with the iOS
+   SDK's Swift resource directory (`tools/lldb-ios-shadow.sh`; receipt
+   `receipts/2026-11-23-device-lldb-expressions.md`).
    `LLDB_CMDS` (one command per line) scripts the session, and
    `LLDB_PYTHONHOME` names a CPython 3.12 when the system has none
-   (FINDINGS.md 56, receipt `receipts/2026-10-07-device-run-lldb.md`).
+   (receipt `receipts/2026-10-07-device-run-lldb.md`).
+   A static SwiftUI app never re-draws after launch, so a breakpoint in
+   `body` does not fire when you tap. Give the app a timer loop (`.task`,
+   `Timer`, or another repeated call) so execution reaches your breakpoint
+   on its own.
 4. The dev build leaves most resources inside the SwiftPM resource bundle,
    where only `Bundle.module` finds them; an app that reads themes, RTF or JSON
    through `Bundle.main` traps at launch. `ship.sh --device` (with your
    10-character team id when the app reads `$(AppIdentifierPrefix)`) rebuilds
    with every resource at the bundle roots, like Xcode; install the result
-   with `xtool install xtool/<App>.app` (FINDINGS.md 63).
+   with `xtool install xtool/<App>.app`.
    No xtool on the machine that holds the phone? `tools/sign-dev.sh App.app
    out.ipa` signs the result with your development identity and profiles
    (`tools/provision-dev.py`), and `pymobiledevice3 apps install out.ipa`
@@ -119,7 +126,30 @@ never submits a build for review.
 
 This path is proven: a demo app and NetNewsWire, with its widget and share
 extensions, were built, signed and uploaded this way on Linux, and both are
-`VALID` in App Store Connect (FINDINGS.md items 38 and 40).
+`VALID` in App Store Connect.
+
+### Export an Xcode archive (.xcarchive)
+
+Pass `--xcarchive [PATH]` to `ship.sh` (alone or with `--upload`) to write a
+standard `.xcarchive` (default `xtool/<App>.xcarchive`) alongside the `.ipa`:
+
+```
+~/.local/share/omarchy-apple-dev/ship.sh --xcarchive
+```
+
+To wrap any already-built `.app` and its dSYMs directly without running a full
+ship build:
+
+```
+~/.local/share/omarchy-apple-dev/tools/xcarchive xtool/MyApp.app \
+  -o MyApp.xcarchive --dsym path/to/MyApp.app.dSYM
+```
+
+`tools/xcarchive` lays out `Products/Applications/<App>.app`, `dSYMs/`, and
+the root `Info.plist` (`ArchiveVersion`, `CreationDate`, `Name`, `SchemeName`,
+and `ApplicationProperties` with `ApplicationPath`, bundle metadata,
+`Architectures`, `IconPaths`, and signing identity/team from the embedded
+profile) that Xcode's Organizer and `altool` expect.
 
 ## 5. A Mac app
 
@@ -138,13 +168,12 @@ create that certificate in the developer portal: upload a CSR, and put the
 key and certificate as `key.pem` and `cert.pem` in
 `~/.config/omarchy-apple-dev/developer-id/`. Without `--notarize` and without
 the certificate, the app is signed ad hoc and is not notarized for distribution.
-FINDINGS.md item 57 has the details.
 
 ## Toolchain swaps (mise, asdf, manual)
 
 A toolchain swap changes Swift's path. Pairing, auth and the SDK cache are
 stored outside that toolchain: USB pairing in `~/.pymobiledevice3/` (plus
-`/var/lib/lockdown` records), Apple ID auth in `~/.local/share/xtool/`, and
+`/var/lib/lockdown` records), Apple ID auth in `~/.config/xtool/data/`, and
 the SDK in `~/.cache/xtool/darwin-iPhoneOS<ver>.xtoolsdk`. Re-register a
 current SDK cache into the new toolchain:
 
@@ -185,8 +214,7 @@ needs none of this.
 
 - `Too many open files`: run `ulimit -n 65536` first.
 - After a Swift toolchain swap (mise, asdf), run `install-toolchain.sh --repair`.
-- Search FINDINGS.md for the exact error text. Most of the errors met so far
-  are listed there with their cause and fix.
+- Run with `bash -x` for the exact failing command and its error text.
 
 ## Remote iPad screen and control
 

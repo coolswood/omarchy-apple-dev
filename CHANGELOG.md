@@ -1,6 +1,373 @@
 # Changelog
 
-## Unreleased
+## v0.4.10 - 2026-12-09
+
+### xcodebuild runs test and build-for-testing on the stand-in, as Xcode 27.2
+
+- `linux-bin/xcodebuild` runs `test`, `build-for-testing` and `test-without-building` through x86Sim
+  the way Xcode runs them: a scheme's test action builds its bundle onto the destination's device with the test
+  targets it would have run, a test plan's own options (order, repetitions, coverage, attachment lifetimes) land in
+  every platform's `.xctestrun`, and `-only-testing` / `-skip-testing`, test-language and test-region selection,
+  `-parallel-testing-enabled`, `-test-iterations`, `-retry-tests-on-failure`, `-run-tests-until-failure` and
+  `-collect-test-diagnostics` pass to `x86sim test`.
+- Packages build with Swift Build by default (`XCODEBUILD_PACKAGE_ENGINE=swiftpm` takes SwiftPM's own build), and
+  the console, build log and failure endings are Xcode's — swbuild-events carries Apple's own lines around
+  sweetpad's stand-ins, including the App Intents processors and codesign's "replacing existing signature".
+- `-destination` and `-showdestinations` report the x86Sim devices as Xcode's simulators; a refused run names the
+  project, scheme and plan the way Xcode refuses it (no matching destination, unknown test plan, unsupported
+  deployment target). `-enableUndefinedBehaviorSanitizer YES` passes through while Address and Thread Sanitizer
+  refuse with Xcode's reason. `-resultStreamPath` and `-enumerate-tests` work; a workspace wins over its project
+  and `-resolvePackageDependencies` needs a container.
+
+### Also
+
+- tvOS, watchOS and visionOS builds run in full mode with simulators, `arm64_32` chained fixups, tvOS icons and
+  Top Shelf (#214); `xcodeproj2xtool` reads `\n`, `\t` and `\U` escapes in pbxproj strings (#207); ibtool handles
+  iPad-only and .NET storyboards with a fallback to sweetpad's (#211); a `@State` property named `where` builds
+  (#210); `install-toolchain.sh` finds xtool's sign-in under `~/.config/xtool/data` (#209) and Route B copies
+  without AppleDouble files (#223); curses compatibility searches lib64 (#208); `ship.sh --simulator` takes a
+  device TRIPLE and simview demo outputs are git-ignored (#221).
+
+
+### UI-test targets build on Linux
+
+- The Darwin SDK keeps each platform's `Developer/Library/Xcode/Agents/XCTRunner.app` from Xcode.xip (xtool pin
+  ac666cd). Swift Build makes every UI-test target's `<Target>-Runner.app` from it, as Xcode does, so a scheme with a
+  UI-test target builds for testing. An SDK built before has no runner: rebuild it from the .xip
+  (`XCODE_XIP=... install-toolchain.sh`), which the xcodebuild stand-in says when such a build fails.
+- `linux-bin/xcodebuild build-for-testing` / `test` write the `.xctestrun` for tvOS, watchOS and visionOS simulator
+  builds too (sweetpad's generator is iOS-only).
+- The SDK's `ld64.lld` trampoline drops `-rpath=$ORIGIN` (xtool pin 275cc1a): SwiftPM adds that ELF form when it
+  links a visionOS test bundle, and ld64.lld refused it, so `swift build --build-tests` failed for
+  `arm64-apple-xros-simulator`. Like the runner, it needs the SDK rebuilt from the .xip.
+- Debug builds use Xcode's previews engine (XOJIT): `linux-bin/xcodebuild` asks for `ENABLE_XOJIT_PREVIEWS=YES
+  ENABLE_PREVIEWS=NO` unless the command line names either, so a Debug app is a stub plus `<Name>.debug.dylib` and
+  `__preview.dylib`, as Xcode 27.2 builds it (checked on a Mac: Xcode splits even with `ENABLE_PREVIEWS = YES` in the
+  project, not with `ENABLE_PREVIEWS=YES` or `ENABLE_XOJIT_PREVIEWS=NO` on the command line). sweetpad's
+  dynamic-replacement previews left it in one binary, which also changed a UI test's timing.
+- `-enableCodeCoverage YES`, or a scheme whose test action gathers coverage, builds the products with
+  `CLANG_COVERAGE_MAPPING=YES` and runs `x86sim test --coverage` (coverage report in the result bundle directory).
+- `-resultBundlePath R.xcresult` gets an Xcode result bundle (x86Sim's writer: xcresulttool and xccov read it), with
+  `x86sim test`'s logs, junit.xml and results.json in `R.xcresult.x86sim/`; an existing path is refused, as by Xcode.
+- `linux-bin/xcodebuild test` prints `** TEST SUCCEEDED **` / `** TEST FAILED **` once, as Xcode does: `x86sim test`'s
+  report already ends with it, so the stand-in adds its own only when `x86sim test` stopped before its report.
+- Checked with x86Sim's XCTestDemo (hosted unit, logic and UI tests): the Linux-built products give Apple's results
+  on iPhone, Apple TV, Apple Watch and Vision Pro.
+
+### `tools/build-project`: one entry point for every project kind
+
+- `tools/build-project DIR [--kind K] [--platform ios|tvos|watchos|xros] [--simulator|--device] [--release]
+  [--log FILE]` detects an app project's kind and runs every step its build needs, ending with `app: <path>`, or with
+  `error: <one line>` and exit 1. `--detect DIR` prints the kind; `--describe DIR...` prints one JSON line per
+  directory (kind, name, bundle id, the last build's .app).
+- The build recipes x86Sim kept in its own `x86sim dev` code now live here, unchanged: Swift Build for Xcode
+  projects (scheme from `-list -json`, `build/x86sim` derived data), `carthage bootstrap --use-xcframeworks
+  --cache-builds`, `tuist generate`, `xcodegen generate`, npm/yarn/pnpm/bun install, `expo prebuild`, `pod install`
+  and `tools/xcbuild.py` for React Native / Expo, and the Capacitor / Ionic / Cordova / NativeScript / Godot / Unity
+  steps; xtool, KMP, .NET and Rust projects run `ship.sh`, `kmp/build-app.sh`, `dotnet/build.sh`, `rust/build.py`.
+- `tests/test_build_project.py`: `--detect` on a fixture per kind, `--describe`, the refusals.
+
+## v0.4.9 - 2026-11-30
+
+### `asc.py` enables the capabilities the app requests
+
+- `asc.py identity` now grants, on the bundle ID, every capability the
+  app's entitlements request — Sign in with Apple, push, Associated
+  Domains — instead of only App Groups, matching what Xcode's automatic
+  signing does on the first build. An app that needs more than App
+  Groups no longer stops in `capability_entitlements` for a manual
+  portal visit (#192).
+- The offline TEST identity profile gets the same grants, so `ship.sh`
+  and `flutter/ship.sh` validation without `ASC_KEY_ID` no longer stops
+  an app that requests push, Sign in with Apple or Associated Domains
+  (#191).
+
+### flutter: the Runner resources phase is packaged, and the no-extension ghost is gone
+
+- `xcode_settings.py` gains `--resources` (every Copy Bundle Resources
+  phase file, not only storyboards), and `build.sh` copies each into the
+  bundle at its project path, keeping `X.lproj` directories so localized
+  `InfoPlist.strings` land in their locale directory as Xcode assembles
+  them (#186, #193).
+- A plan with no extensions left a bare newline in `exts`, which created
+  an empty PlugIns directory and leaked the platform string into the
+  dSYM pass ("no dSYM for 15.0.appex"). The parsed extension list is
+  whitespace-stripped so the empty case is truly empty (#187, #193).
+- `build.sh` detects the transitive Linux-manifest failure mode (a
+  package gating its target on `canImport(Darwin)` picks the Linux
+  branch on the build host) and prints the editable-copy override hint;
+  the README documents the verified flow (#185, #193).
+
+### host-manifests: transitive checkouts get the build-host rewrite too
+
+- A transitive dependency whose `Package.swift` tests the build host
+  (Turf 4.0.0 under MapboxCommon selects its binary target under
+  `#if canImport(Darwin)`) was reported and left as is, so the manifest
+  still answered for Linux on the cross-build host and the Darwin
+  branch was never selected. The rewrite phase now copies a resolved
+  transitive checkout into `.host-manifests/<name>` and answers its host
+  tests as on a Mac — binary URLs and checksums kept — and declares it
+  by path in the root manifest (#215, fixes #185).
+
+### kmp: Compose resources of dependency modules are bundled
+
+- `ios-kmp.init.gradle` takes Compose resources from
+  `<target>AggregateResources`, which also collects those of the modules
+  and libraries the project depends on, instead of
+  `assemble<Target>MainResources`, which has only the project's own.
+  When the plugin has no aggregate task, the previous task and
+  directory are used (#190, fixes #189).
+
+### ibtool: the `retina6_12` storyboard device is known
+
+- `tools/ibtool` gains `retina6_12` (393×852 pt): Xcode's storyboard
+  device ID for the 6.1" iPhone 14 Pro / 15 / 15 Pro / 16, emitted by
+  default in Expo's `SplashScreen.storyboard`. Without it `ibtool`
+  aborts with `device 'retina6_12' unsupported` (#188).
+
+### tvOS, watchOS and visionOS (pins not included)
+
+- These entries need commits in forks that `install-toolchain.sh` does not pin here: x86sim/xtool branch `omarchy-platforms` (`b0ab538`, on top of `7cc56c3`), x86sim/darwin-tools-linux-llvm `v1.1.0-x86sim.2` (lld arm64_32 chained fixups, x86sim/llvm-project `2a0358b`) and x86sim/AssetKit `604aad4` (on top of `d797d6e`). With the current pins the SDK has iOS only and these tests skip or fail.
+
+### Simulator builds for tvOS, watchOS and visionOS; watch-only apps
+
+- The SDK carries the AppleTVSimulator, WatchSimulator and XRSimulator platforms, and xtool builds for `arm64-apple-tvos-simulator`, `arm64-apple-watchos-simulator` and `arm64-apple-xros-simulator` (needs x86sim/xtool `b0ab538`, SDK stamp `epoch=6`). The installer puts actool, ibtool, xcstringstool and momc into every simulator platform; the iPhone simulator had none before.
+- A watch app with no companion iPhone app gets `WKWatchOnly` and not `WKRunsIndependentlyOfCompanionApp` (installd refuses both together); signing one embedded as `Watch/<Name>.app` sets its `WKCompanionAppBundleIdentifier` to the iPhone app's final identifier and swaps `WKWatchOnly` for `WKRunsIndependentlyOfCompanionApp`. xtool wrote `WKRunsIndependentlyOfCompanionApp`, and installd refused the app ("must specify the key WKCompanionAppBundleIdentifier").
+- `xtool sign --udid UDID [--device-name NAME]` registers a device with the team before signing, for devices reached only over the network; signing provisions a companion watch app (`Watch/<Name>.app`) like an extension.
+- `tests/simulators/run.sh` builds one SwiftUI app for the four simulator targets and checks the platform keys.
+
+### tvOS app icons and Top Shelf; `xtool sign`; Apple TV installs without sudo
+
+- The Linux `actool` compiles tvOS `.brandassets`: the layered App Icon (image stack with its layer images, flattened image and radiosity image), the App Store icon (idiom `marketing`) and the Top Shelf images, and writes `CFBundlePrimaryIcon` and `TVTopShelfImage` into the partial Info.plist. Needs x86sim/AssetKit `604aad4` (branch `omarchy/tvos-brandassets`, a fast-forward of `d797d6e`). Before, the set was skipped ("not supported by AssetKit") and tvOS apps had a blank icon and no Top Shelf image.
+  - Compared with Apple's actool 27.2: the same renditions, keys, CSI headers and metadata blocks, byte for byte; pixel bodies and identifier values differ (AssetKit hashes names differently). Apple's `assetutil --validate-file` accepts the output. The radiosity image is a blurred, padded copy of the flattened image in AssetKit's encoding, not Apple's.
+  - `tests/actool-tvos-brandassets/run.sh` compiles a two-layer stack and compares it with Apple's output.
+  - A layer image AssetKit cannot decode (JPEG, HEIC) keeps the stack and layers but gets no flattened or radiosity image, instead of failing the catalog; `CFBundlePrimaryIcon` only names a stack that was written; brand assets compile for tvOS only, as Apple's actool.
+- `tools/compile-app-icon.sh` (ship.sh step 3, device-run.sh) takes the platform from the built app, so tvOS, watchOS and visionOS icons compile for their platform, and it finds `.brandassets` sets. `ship.sh` takes `TRIPLE` (e.g. `arm64-apple-tvos`).
+- `xtool sign APP` (x86sim/xtool `b957645`) signs a built app for development without a device connection, for apps installed another way.
+- `tools/systemd/pymobiledevice3-tunneld.service.in` and docs/OTHER-PLATFORMS.md: a root `tunneld` service so Apple TV installs and launches run without sudo.
+- Checked on an Apple TV 4K (tvOS 27): SmartTube built with `TRIPLE=arm64-apple-tvos ship.sh --device`, signed with `xtool sign` as `com.designgears.smarttube`, installed over the Xcode-built app through `tunneld` as a normal user (its sign-in and history stayed) and launched with `developer dvt launch`. The home-screen icon was not checked on screen.
+
+### Bundle IDs as written; tvOS actool flags
+
+- xtool (x86sim/xtool `6a0f696`) registers bundle IDs as the project writes them, as Xcode does. Before, every ID got xtool's `XTL-<id>.` prefix, so a Linux build of an app installed next to the Xcode-built one, as a second app with its own data, instead of replacing it. The app decides once and its extensions follow: the exact ID when the team has it (for example registered by Xcode) or has neither form; the prefixed ID when only that one is registered (an app installed by xtool before keeps its identity); the prefix when Apple says the exact ID is not available (another team has it); other refusals, such as the free-team App ID limit, are reported with Apple's text. App groups follow the app: as written when registered or creatable, else an earlier xtool group (matched loosely, as before), else prefixed. An app that switches to the exact ID installs as a new app; the old `XTL-` one stays on the device with its data. `XTOOL_PREFIX_IDS=1` restores the old behavior.
+- The Linux `actool` takes `--leaderboard-identifier-prefix` and `--leaderboard-set-identifier-prefix`, which SwiftBuild passes for tvOS targets. It read the prefix as a catalog path and crashed, so tvOS apps with an asset catalog did not build. Test: `tests/actool-tvos-flags/run.sh`.
+- Checked: a tvOS release build of an app whose ID the free team registered through Xcode signed as `com.designgears.smarttube` with a tvOS development profile, without revoking a certificate.
+
+### arm64_32 chained fixups for watchOS
+
+- The SDK toolset comes from `x86sim/darwin-tools-linux-llvm` `v1.1.0-x86sim.2`: xtool-org's 1.1.0 with lld writing chained fixups (`DYLD_CHAINED_PTR_32`) for arm64_32, as ld64 does for watchOS 7 and later. Before, the arm64_32 slice of a watchOS app used dyld opcode fixups and lazy-binding stubs. Long gaps between pointers start a new chain in the page (multi-start pages); bind addends above 63 or below 0 go into the imports table. A segment with more chain starts than the 15-bit start index holds is an error that suggests `-no_fixup_chains`, as in ld64.
+- Needs x86sim/xtool `5f9b29a` (SDK stamp `darwinTools=1.1.0-x86sim.2`).
+- `tests/watchos-chained-fixups/run.sh` links two C tests (long gaps and addends; five pages with 124- and 128-byte spacing) with the SDK's lld and compares the decoded chains with ld64 27106.1's (Xcode 27.2). Apple's `dyld_info -fixups` reads both outputs identically. No watchOS app was run on a watch.
+
+### tvOS, watchOS and visionOS apps in full mode
+
+- `xtool dev build --triple arm64-apple-tvos`, `arm64_32-apple-watchos` and `arm64-apple-xros` build, package and (`--sign`) sign apps on Linux. Before, the SDK held only iPhoneOS, iPhoneSimulator and MacOSX, and xtool packaged everything as an iPhone app.
+- Needs x86sim/xtool branch `omarchy-platforms` (`2c545ff`, on top of the pin `7cc56c3`): it copies the AppleTVOS, WatchOS and XROS platforms into the SDK, registers their triples, and packages each platform with the Info.plist keys, `DT*` keys and `PkgInfo` Xcode 27 writes. watchOS binaries are universal arm64_32 + arm64 like Xcode's (`llvm-lipo`). Apple TV apps get `TVOS_APP_DEVELOPMENT` profiles.
+- The `ld64.lld` trampoline takes the SDK version for `LC_BUILD_VERSION` from `-syslibroot` (it recorded the deployment target before, on iOS too) and drops the Linux toolchain's back-deploy rpath.
+- With that xtool the SDK stamp is `epoch=5`, so the installer rebuilds an older SDK from `XCODE_XIP` or `Xcode.app`. `install-toolchain.sh` installs actool, ibtool, xcstringstool and momc into the new platforms and applies the same build-setting patches as for iPhoneOS.
+- Compared with Xcode 27.2 builds of the same app: [receipt](receipts/2026-11-18-tvos-watchos-visionos-parity.md). No app was installed on an Apple TV, Watch or Vision Pro.
+### Fedora 45 install notes: libxml2 2.13 and an LLD `ld`
+
+- `docs/DISTROS.md` gains a Fedora 45 (aarch64, Asahi) section: a full-mode
+  install run inside a distrobox, so the host gets no build packages. It
+  covers two Fedora 45 problems that stop the Swift 6.4 swift.org UBI 9
+  toolchains (6.4.1 and 6.4.2 were run). The
+  toolchain's `swift-build` and LLDB need `libxml2.so.2`, which Fedora's
+  `libxml2_2.13` package provides. SwiftBuild cannot read binutils 2.47's
+  `GNU ld version 2.47.20260726`, so every `swift build` fails with
+  ``Could not parse output of `/usr/sbin/ld -version_details` as JSON``.
+  Making Fedora's `ld.lld` the `ld` alternative fixes it, and `.build/out`
+  must be deleted after a failed run because SwiftBuild caches the result.
+  Receipt: `receipts/2026-11-23-fedora-45-asahi-distrobox.md`.
+
+### Stale doc pointers removed
+
+- The docs no longer point at the removed `FINDINGS.md`; each fact it
+  referenced is stated where it is used (#178).
+
+### Offline test coverage across the sdk-free tools
+
+- A run of PRs fills the suite so a host with no Xcode SDK still checks
+  most of the tree: `xcodeproj2xtool`'s pure helpers plus a gate on its
+  self-test (#194), the flutter tool helpers and sdk-free plist tools
+  (#195), `gen-shell-package` over a fixture app plus a gate on
+  macho-align's self-test (#197), the ungated golden self-checks plus
+  `keyorder` and `simview` (#198), macho-lint's per-image checks and
+  host-manifests' helpers (#199), the `install_name_tool` shim over
+  synthetic Mach-O (#200), the sdk-free overlay tools and `mkapp`
+  (#201), `fill-team-prefix` (#202), the swift gen drivers, dumpgen
+  parsers and `first_use_order` (#203), the sdk-free shims and small
+  tools (#204), and the sdk-free shell entry points over stub tools
+  (#205).
+
+## v0.4.8 - 2026-11-24
+
+### `p`, `po` and `expression` work in `device-run.sh --lldb`
+
+- Swift expressions on the device failed on every Linux host: LLDB found no Xcode Swift
+  resource dir for the iOS target (`HostInfoError`), fell back to its own Linux one, and
+  stopped with `missing required module 'SwiftShims'` (or, with `target.sdk-path` set, a
+  `malformed or corrupted precompiled file` from the Linux `CoreFoundation` module shadowing the
+  SDK's). Only `frame variable` worked.
+- New `tools/lldb-ios-shadow.sh` builds a shadow toolchain in
+  `~/.cache/omarchy-apple-dev/lldb-ios/<hash>/`: `lldb` and `liblldb` from the toolchain (hard
+  links, or copies when the cache is on another filesystem, as with btrfs subvolumes), with the
+  darwin SDK's `XcodeDefault.xctoolchain/usr/lib/swift` as LLDB's Swift resource dir (it reads
+  it from `<dir of liblldb.so>/swift`, symlinks resolved) plus the toolchain's `linux/` and
+  `host/`. LLDB's Python package is mirrored with `_lldb.so` re-pointed at the shadow `liblldb`,
+  so a copy is never mapped twice. A stamp written last (toolchain, SDK, `lldb`/`liblldb` size
+  and mtime) decides reuse; any change, or a build that stopped early, rebuilds it in a temp
+  dir that then replaces it, under `flock` so concurrent runs wait and reuse.
+- `device-run.sh --lldb` (userspace tunnel path) runs that lldb and sets `target.sdk-path` to the
+  iPhoneOS SDK. On an iPhone 15 with iOS 27.2.1: `p launches * 2` → `84`, `po greeting`,
+  `expression -- greeting.uppercased()`. `LLDB_PLAIN=1` restores the old behaviour; if the
+  script fails, a note is printed and the toolchain's lldb is used. `--sudo` is unchanged.
+- `tests/lldb-ios-shadow/check.sh` (in `tests/run.sh`, 41 checks) covers the tree with stub files:
+  layout, the Python link (with a decoy package), reuse, rebuilds (toolchain, SDK, lost stamp),
+  copy mode, killed-build leftovers, and 8 concurrent runs with and without `flock`.
+  Receipt: `receipts/2026-11-23-device-lldb-expressions.md`.
+
+### Fedora 45 install notes: libxml2 2.13 and an LLD `ld`
+
+- `docs/DISTROS.md` gains a Fedora 45 (aarch64, Asahi) section: a full-mode
+  install run inside a distrobox, so the host gets no build packages. It
+  covers two Fedora 45 problems that stop the Swift 6.4 swift.org UBI 9
+  toolchains (6.4.1 and 6.4.2 were run). The
+  toolchain's `swift-build` and LLDB need `libxml2.so.2`, which Fedora's
+  `libxml2_2.13` package provides. SwiftBuild cannot read binutils 2.47's
+  `GNU ld version 2.47.20260726`, so every `swift build` fails with
+  ``Could not parse output of `/usr/sbin/ld -version_details` as JSON``.
+  Making Fedora's `ld.lld` the `ld` alternative fixes it, and `.build/out`
+  must be deleted after a failed run because SwiftBuild caches the result.
+  Receipt: `receipts/2026-11-23-fedora-45-asahi-distrobox.md`.
+
+## v0.4.7 — 2026-11-24
+
+### Device builds carry the real SDK version
+
+- `asc.py stamp-sdk` writes the actual SDK version into device builds instead
+  of leaving the placeholder, and refuses a build whose stamp it cannot read
+  back (#177).
+
+### Standard xcarchive packaging
+
+- `tools/xcarchive` packages a `.app` and its dSYMs into a standard
+  `.xcarchive` with an Info.plist, so Xcode and third-party symbolication
+  tools open it directly (#175).
+
+### M6 install driver on macOS
+
+- `m6-install` grew a public macOS-side driver: partition writing, image
+  serving, ESP verification, and a hash-tool probe for the ESP test, with the
+  trust boundary stated (#166, #167). The private `tools/m6-install` helper
+  was removed (#168).
+
+### weaklink refuses binaries that carry LC_LAZY_LOAD_DYLIB
+
+- `flutter/tools/weaklink.py` now refuses (exit 1, no byte written) any
+  slice whose load commands include an `LC_LAZY_LOAD_DYLIB` (0x20). The
+  command takes no ordinal in the tool's dylib list, as before: dyld does
+  not count it as a dependent dylib — `MachOFile::forEachDependentDylib`
+  (`common/MachOFile.cpp`) enumerates exactly `LC_LOAD_DYLIB`,
+  `LC_LOAD_WEAK_DYLIB`, `LC_REEXPORT_DYLIB` and `LC_LOAD_UPWARD_DYLIB`,
+  and `LC_LAZY_LOAD_DYLIB` occurs nowhere in the dyld sources — so a lazy
+  command cannot shift the ordinals of the imports that follow it. But
+  the command is obsolete, and a linker that still emits it may number
+  the imports in a way the tool's list cannot mirror, so the tool cannot
+  verify an import's ordinal against the dylib load commands and refuses
+  instead of guessing. The check runs for every slice before any write,
+  so a fat binary with the command in one slice stays byte-identical
+  too. `tests/test_weaklink.py` grows from twenty-six to twenty-nine
+  tests: a lazy command before the strong dylibs is refused with the
+  file unchanged, the same binary without it patches as before, and a
+  lazy command in one slice of a fat binary refuses the whole file.
+
+### weaklink downgrades the symbol imports of weak-linked frameworks
+
+- `flutter/tools/weaklink.py` no longer stops at the load command. A weak
+  `LC_LOAD_WEAK_DYLIB` alone did not stop the launch abort: any symbol
+  still bound STRONGLY against the weak-linked framework aborts dyld at
+  launch on every system where the framework is missing (field report
+  for #116: four released builds of a Flutter app kept aborting on iOS 17
+  and older; one strong bind into SwiftUICore remained, the
+  `_$ss5NeverO7SwiftUI4ViewACWP` `Never: View` witness-table accessor,
+  found with `ipsw` 3.1.745 and confirmed by a hand-written
+  chained-fixups walker reading the `weak_import` bit, which `ipsw`
+  does not display).
+  The v0.4.3 note claiming the Sentry 9.x link closure binds no
+  SwiftUICore imports was verified against one binary once and does not
+  hold in general. The tool now reads the `LC_DYLD_CHAINED_FIXUPS`
+  imports table and downgrades every strong import bound to a
+  weak-linked framework to a weak import; the app must not rely on that
+  framework's functionality on systems where it is absent.
+- New `--weak-imports F1,F2,...` option names frameworks whose imports
+  alone are downgraded, without touching their load commands; called
+  with the option and no positional frameworks it patches imports only.
+  `flutter/build.sh` takes the corresponding `WEAK_IMPORTS` env (spaces
+  or commas, default empty) and applies it to the main executable
+  (Runner) only — app extensions keep their real imports — and the
+  `SwiftUICore` default of `WEAK_FRAMEWORKS` now applies only when the
+  variable is unset (`${WEAK_FRAMEWORKS-SwiftUICore}`); an explicitly
+  empty value stays empty and disables the load-command rewrite
+  (before, `:-` restored the default for an empty value), so imports
+  can be weakened without rewriting any load command. Import ordinals
+  are resolved against the dylib load commands dyld itself counts
+  (never `LC_ID_DYLIB`, never `LC_LAZY_LOAD_DYLIB`); per Apple's
+  `mach-o/fixup-chains.h` the field is unsigned, so only 0 and the
+  negative specials 0xF1..0xFF (0xFFF1..0xFFFF in the 16-bit field) —
+  self, main executable, flat and weak lookup — pass through
+  untouched, while 1..240 (1..65520) are library indexes and one past
+  the list end is an error, not a silent skip. All three chained-imports
+  formats from Apple's `mach-o/fixup-chains.h` are patched; on a real
+  binary only format 1 was exercised — format 2 is covered by unit
+  tests and an `llvm-otool -chained_fixups` cross-check, format 3 by
+  unit tests and a decoder written from the header, because
+  `llvm-otool` 19 does not print format-3 entries as the header defines
+  them (it shows the `weak_import` bit under `name_offset` and derives
+  `weak_import` from `name_offset` being non-zero). Classic
+  dyld bind opcodes (`LC_DYLD_INFO`/`LC_DYLD_INFO_ONLY` with any
+  non-zero bind table and no chained fixups) are refused with a non-zero
+  exit instead of leaving imports unchecked, malformed chained-fixups
+  blobs (blob or imports table out of bounds, unknown imports format or
+  fixups version — like dyld, the tool accepts only fixups version 0)
+  are rejected before any write, an unknown `--option` is a usage error
+  (exit 2) instead of a positional framework, and input without an
+  arm64 Mach-O slice (not a Mach-O, or a fat file of other architectures
+  or with a truncated arch table) is an error instead of a silent no-op
+  — a refused binary stays byte-identical.
+- `tests/test_weaklink.py` grows from two to twenty-six real-CLI
+  tests: the weak bit of all three chained-imports formats (format 2
+  pinned to the header layout with an 8-bit ordinal and a 300 name
+  offset), special ordinals in the 8-bit and the 16-bit field, the
+  ordinal limits (130, 240, 0x8000 and 0xFFF0 are ordinary library
+  indexes; 0xF1 and 0xFFF1 are the first specials, untouched and
+  error-free past the list end; 0x00F1 in the 16-bit field is the
+  ordinary index 241, one past a two-dylib list and an error, not the
+  8-bit special), a fixups version other than 0 refused like dyld
+  refuses it, an unknown `--option` rejected as usage without touching
+  the file, a second run changing no bytes,
+  `--weak-imports` alone leaving load commands strong, the classic-bind
+  refusal (bind and lazy tables), garbage and wrong-architecture input,
+  a truncated fat table, a fat binary with more than eight slices,
+  malformed-input rejections, and the no-op output.
+
+### Installer: python312 builds again when `openssl-3` does not exist
+
+- The AUR `python312` (3.12.16-2), which Swift 6.4's LLDB links, depends on
+  `openssl-3`. No Arch or AUR package has that name, so step 2 of
+  `install-toolchain.sh` stopped with `could not find all required packages: openssl-3`.
+- When no package provides `openssl-3`, the installer fetches the PKGBUILD,
+  renames that dependency to `openssl` (core/openssl is OpenSSL 3), and builds
+  it with `makepkg -si --asdeps`. When `openssl-3` is available, it installs
+  through yay as before.
+
+### `ship.sh --simulator`
+
+- `ship.sh --simulator` builds the app for the iOS Simulator (`xtool dev build --triple
+  arm64-apple-ios-simulator`) and lays it out as `--device` does, without signing. The
+  result installs into a booted simulator.
+- `tools/compile-app-icon.sh` takes actool's `--platform` from `PLATFORM` (default
+  `iphoneos`); `ship.sh --simulator` passes `iphonesimulator`.
 
 ### weaklink refuses binaries that carry LC_LAZY_LOAD_DYLIB
 
@@ -191,7 +558,7 @@
 
 ### App icon set and storyboards per configuration
 
-- `flutter/build.sh` passed `--app-icon AppIcon` to actool whatever the configuration. It now passes the configuration's `ASSETCATALOG_COMPILER_APPICON_NAME`, expanded (flutter_flavorizr writes `$(ASSET_PREFIX)AppIcon`, one set per flavor). A set the name points at that is not in `ios/Runner/Assets.xcassets` stops the build. A set that lists several sizes builds, with a warning: App Store processing hung on such a set with no error (FINDINGS.md item 68). Flutter's template set lists every size, so the stock template now prints that warning. An empty name builds with no icon, as in Xcode, with a warning.
+- `flutter/build.sh` passed `--app-icon AppIcon` to actool whatever the configuration. It now passes the configuration's `ASSETCATALOG_COMPILER_APPICON_NAME`, expanded (flutter_flavorizr writes `$(ASSET_PREFIX)AppIcon`, one set per flavor). A set the name points at that is not in `ios/Runner/Assets.xcassets` stops the build. A set that lists several sizes builds, with a warning: App Store processing hung on such a set with no error. Flutter's template set lists every size, so the stock template now prints that warning. An empty name builds with no icon, as in Xcode, with a warning.
 - Storyboards were the `ios/Runner/Base.lproj/*.storyboard` files. They are now the ones the Runner target's Copy Bundle Resources phase lists (`xcode_settings.py --storyboards`, through `tools/xcodeproj2xtool.py`'s `phase_files`), so a per-flavor launch screen outside `Base.lproj` (flutter_native_splash writes one) is compiled. As in Xcode, a localized storyboard is compiled inside its `X.lproj` and lands there, and one that is not localized lands at the bundle root. Compiling inside `X.lproj` makes the Linux ibtool write a storyboard's strings as localizable, as Apple's does; Flutter's two template storyboards come out byte for byte as before.
 - When `Info.plist`'s `UILaunchStoryboardName` (after expansion, so per configuration) names no compiled storyboard, the build stops instead of shipping an app that launches to a black screen.
 - `tests/flutter-assets/run.sh` runs the three blocks from `build.sh` with the real `xcode_settings.py` and `tools/ibtool` on the stock and flavored fixtures, with four mutants; row 5 compares the stock storyboards with what the old glob built. The fixtures gained the template's storyboards, `Info.plist` and icon set manifests (no PNGs). Run on macOS and in a Debian trixie container (`tests/run.sh`); not run in a full build, and actool was not run on a per-flavor set.
@@ -239,7 +606,7 @@
 
 ### Documentation
 
-- The README, `GETTING-STARTED.md`, `FINDINGS.md` and the guides under `docs/` are refreshed (#83).
+- The README, `GETTING-STARTED.md`, and the guides under `docs/` are refreshed (#83).
 
 ## v0.4.2
 
@@ -337,7 +704,7 @@
 
 ### Findings
 
-- FINDINGS.md gains an entry on linking a Rust static library into an xtool app. The archive holds C members that duplicate symbols in `libclang_rt.ios.a`, and `ld64.lld` rejects the duplicates. The entry gives an `llvm-ar` and `llvm-nm` filter that deletes a member only when every symbol it defines is also defined in `libclang_rt.ios.a`. Reported by a user, not reproduced here. The filter was checked on scratch archives only.
+- When linking a Rust static library into an xtool app, `ld64.lld` rejects duplicate symbols defined by C members in the archive and by `libclang_rt.ios.a`. An `llvm-ar` and `llvm-nm` filter can delete a member only when every symbol it defines is also defined in `libclang_rt.ios.a`. A user reported the issue; the filter was checked on scratch archives only.
 
 ### Venv repair
 
