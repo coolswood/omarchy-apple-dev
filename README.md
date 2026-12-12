@@ -26,10 +26,10 @@ adds TestFlight and the App Store.
 
 | Date | What ran | Evidence |
 |------|----------|----------|
-| 2026-10-03 | Fresh-user install on x86_64 Arch: Swift 6.4.0, xtool 1.20.1, Xcode 27.0 SDK | [FINDINGS.md](FINDINGS.md) item 22, [receipt](receipts/2026-10-03-xtool-1.20-swift-6.4-x86_64.md) |
+| 2026-10-03 | Fresh-user install on x86_64 Arch: Swift 6.4.0, xtool 1.20.1, Xcode 27.0 SDK | [receipt](receipts/2026-10-03-xtool-1.20-swift-6.4-x86_64.md) |
 | 2026-10-23 | xtool 1.23.0 with made-up credentials: password auth changed from -80045 to Apple's invalid-credential -20970. No real-Apple-ID sign-in, SDK build, device install or LLDB loop on this version | [receipt](receipts/2026-10-23-xtool-1.23.0-auth.md) |
 | 2026-10-25 | Fresh x86_64 Arch install through the SDK-download step, plus interrupted-xtool-install repair with Swift 6.4.1. No SDK build, device install or LLDB loop | [CHANGELOG.md](CHANGELOG.md), *xtool installs again on a fresh machine* |
-| 2026-09-09 | Device install and the LLDB loop on an M1, with Swift 6.3.3, xtool 1.19.0 and the iOS 26.5 SDK. Not re-run on the 6.4 set | [FINDINGS.md](FINDINGS.md), *Working sequence* |
+| 2026-09-09 | Device install and the LLDB loop on an M1, with Swift 6.3.3, xtool 1.19.0 and the iOS 26.5 SDK. Not re-run on the 6.4 set | [Getting started](GETTING-STARTED.md) |
 | 2026-09-15 | x86_64 flow confirmed by a community report (Jon Kinney); the same flow runs a real client project on a Framework Desktop with an iPhone 16 | none |
 
 | Tool | Version | Source |
@@ -64,8 +64,8 @@ What has run on an iPhone and what only builds (no-Xcode mode):
 ## Requirements
 
 - Omarchy or another Arch-based Linux on Apple Silicon or x86_64. Other
-  distributions: Ubuntu 24.04 and Fedora 44 have verified runs, NixOS a
-  reported one. See [docs/DISTROS.md](docs/DISTROS.md).
+  distributions: Ubuntu 24.04, Fedora 44 and Fedora 45 have verified runs,
+  NixOS a reported one. See [docs/DISTROS.md](docs/DISTROS.md).
 - An iPhone and a USB data cable.
 - A free Apple ID for **one download from Apple**: the `Xcode.xip` from
   developer.apple.com (full mode). The download works from any OS; no Mac, no
@@ -74,9 +74,8 @@ What has run on an iPhone and what only builds (no-Xcode mode):
 - For TestFlight and App Store: a paid developer account.
 
 Version matching matters. The SDK must come from an Xcode whose Swift matches
-the installed `swift-bin`: **Xcode 27 for swift-bin 6.4**, Xcode 26 for 6.3
-(FINDINGS.md items 16 and 22). The installer prints the matching Xcode when it
-stops at the SDK step.
+the installed `swift-bin`: **Xcode 27 for swift-bin 6.4**, Xcode 26 for 6.3.
+The installer prints the matching Xcode when it stops at the SDK step.
 
 ## Install
 
@@ -190,7 +189,7 @@ the app's own output and `--symbolicate` pulls and resolves crash reports
 ([docs/CRASH-SYMBOLICATION.md](docs/CRASH-SYMBOLICATION.md)).
 
 Use USB for initial pairing. The Linux wireless RemotePairing path is
-blocked on iOS 26 (FINDINGS.md item 17). On iOS 27, pair once over USB and
+blocked on iOS 26. On iOS 27, pair once over USB and
 copy the pairing record to the host on your tailnet. With Wi-Fi and
 Tailscale connected on the phone, that host can install, launch, screenshot
 and read logs without a cable
@@ -211,12 +210,22 @@ app around it builds as an xtool package with the framework as a binary
 target. Verified on x86_64 with a Compose Multiplatform app. Details:
 [kmp/README.md](kmp/README.md).
 
+## .NET for iOS apps
+
+`dotnet/setup.sh` installs a .NET SDK with the iOS workload, which Microsoft
+ships for macOS and Windows hosts only, and gives the workload's MSBuild tasks
+what they expect of a Mac (an Xcode.app made of the Darwin SDK, `xcrun`,
+`codesign`, two libSystem calls). `dotnet/build.sh` then builds a
+`net*-ios` project, compiled with NativeAOT: Mono's AOT compiler is
+macOS-only. Verified on x86_64 for the iOS Simulator. Details:
+[dotnet/README.md](dotnet/README.md).
+
 ## Flutter apps
 
 Verified on x86_64 with Flutter 3.47.6
 ([receipt](receipts/2026-10-08-flutter-signed-ipa.md)). Release mode, arm64
-device builds only: no debug, hot reload or simulator. Plugins must ship a
-`Package.swift`. aarch64 hosts are untested. Details:
+device builds only: no debug, hot reload or simulator. Plugins with only a
+podspec are built with CocoaPods (`./install-toolchain.sh --cocoapods`). aarch64 hosts are untested. Details:
 [flutter/README.md](flutter/README.md).
 
 ```
@@ -242,6 +251,66 @@ the build pipeline ([#7](https://github.com/joshuaswarren/omarchy-apple-dev/pull
 the Linux `ibtool` for Flutter's storyboards
 ([#8](https://github.com/joshuaswarren/omarchy-apple-dev/pull/8)) and plugin
 package support ([#9](https://github.com/joshuaswarren/omarchy-apple-dev/pull/9)).
+
+## Any project: tools/build-project
+
+`tools/build-project DIR` builds an app project of any kind this repo handles, with every step that kind needs, and
+ends with `app: <path to the .app>` (or `error: <one line>` and exit 1):
+
+```bash
+tools/build-project ~/src/MyApp --platform ios --simulator     # also tvos, watchos, xros; --device; --release
+tools/build-project --detect ~/src/MyApp                       # the kind: xtool, xcodeproj, carthage, expo, ...
+tools/build-project --describe ~/src/A ~/src/B                 # JSON lines: kind, name, bundle id, last build
+```
+
+It detects the kind (the rules and their order are in `tools/buildproject/detect.py`; `--kind` overrides): xtool
+packages (`ship.sh`, `kmp/build-app.sh` for Kotlin Multiplatform), .NET (`dotnet/build.sh`), Rust (`rust/build.py`),
+Xcode projects (Swift Build), Carthage / XcodeGen / Tuist (bootstrap or generate first), React Native and Expo
+(install, `expo prebuild`, `pod install`, `tools/xcbuild.py`), and Capacitor, Ionic, Cordova, NativeScript, Godot and
+Unity (the shell's CLI writes the Xcode project). Bazel rules_apple and Flutter simulator builds are refused with the
+reason. Front ends (x86Sim's `x86sim dev`) call it instead of keeping their own recipes; `OAD_SETUP_HINT="mytool
+setup {}"` words its "not installed" errors with their own setup command.
+
+## Xcode projects, xcodebuild and fastlane
+
+`swiftbuild/install.sh` installs Apple's open-source Swift Build (Xcode's build engine) with sweetpad's Linux front end;
+then `.xcodeproj` and `.xcworkspace` projects build as they are: Objective-C, Swift and mixed targets, frameworks, app
+extensions, watch apps, local and remote Swift packages. `linux-bin/xcodebuild` is the xcodebuild command line on top
+of it (build, test, archive, -exportArchive, -showBuildSettings, -list), and with `linux-bin` first on PATH, CI
+scripts and fastlane's gym and scan run unchanged; tests run on an x86Sim phone. Details and the decision behind it:
+[swiftbuild/README.md](swiftbuild/README.md); every project shape and its status:
+[docs/PROJECT-SHAPES.md](docs/PROJECT-SHAPES.md).
+
+## CocoaPods, React Native and Expo
+
+`./install-toolchain.sh --cocoapods` installs a pinned, user-local Ruby and CocoaPods; `pod install` then runs on
+Linux, with what Podfiles ask of a Mac (xcrun, `xcodebuild -version`, plutil) answered by Linux stand-ins. Details:
+[cocoapods/README.md](cocoapods/README.md).
+
+## Carthage
+
+`carthage/install.sh` builds Carthage 0.40.0 from source with the Linux Swift toolchain (patched for Linux);
+`carthage/bin/carthage bootstrap --use-xcframeworks` then installs prebuilt xcframeworks and builds the other
+dependencies from their Xcode projects with `linux-bin/xcodebuild` (Swift Build). Details:
+[carthage/README.md](carthage/README.md).
+
+## XcodeGen
+
+`xcodegen/install.sh` builds XcodeGen from source with the Linux Swift toolchain; `xcodegen/bin/xcodegen generate`
+writes the Xcode project from project.yml, which `linux-bin/xcodebuild` builds. Details:
+[xcodegen/README.md](xcodegen/README.md).
+
+## Tuist
+
+Tuist runs on macOS only; `tuist/install.sh` builds its manifest library (ProjectDescription) for Linux, and
+`tuist/bin/tuist generate` evaluates Project.swift with it, as Tuist does, and writes the project with XcodeGen.
+Details: [tuist/README.md](tuist/README.md).
+
+## Bazel rules_apple
+
+Not yet: apple_support registers its Apple C and Swift toolchains for macOS hosts only, and apple_support, rules_swift
+and rules_apple run `/usr/bin/xcrun` and other macOS tools by absolute path. Where it stops and what a Linux path
+needs: [bazel/README.md](bazel/README.md).
 
 ## Ship to TestFlight and the App Store
 
@@ -277,8 +346,8 @@ Without a key it signs with a local TEST identity. That proves the pipeline
 only; Apple rejects the signature.
 
 Proven: builds made entirely on Linux are `VALID` in App Store Connect, for
-the demo app (FINDINGS.md item 38) and for NetNewsWire with its extensions and
-15 frameworks (item 40). Signing details, covering entitlements (Associated
+the demo app and for NetNewsWire with its extensions and
+15 frameworks. Signing details, covering entitlements (Associated
 Domains, push, Sign in with Apple), `ROOT_RESOURCES` and Xcode
 `ExportOptions.plist`, are in [docs/SHIPPING.md](docs/SHIPPING.md).
 
@@ -296,13 +365,14 @@ Large projects need `ulimit -n 65536` before `xtool dev build`.
 ## Scripts
 
 - `install-toolchain.sh`: toolchain and SDK install. `--repair`,
-  `--user-only`, `--curses-compat`.
+  `--user-only`, `--curses-compat`, `--cocoapods`.
 - `device-run.sh`: pair, install, launch, LLDB, console, crash pull; `--rsd`
   and `--over-tailnet` for tunnel installs.
 - `ship.sh`: App Store `.ipa`, offline validation, `--upload`. Helpers:
   `tools/asc.py`, `tools/darwin-tools`, `tools/xcstringstool`.
 - `ship-mac.sh`: macOS `.app` from a SwiftPM package, Developer ID signing,
   `--notarize`.
+- `tools/build-project`: detect and build any app project (see above).
 - `tools/xcodeproj2xtool.py`: xtool adapter for an Xcode project.
 - `tools/ips-symbolicate.py`: resolve a pulled `.ips` crash report on Linux.
 
@@ -315,14 +385,17 @@ Large projects need `ulimit -n 65536` before `xtool dev build`.
 - [docs/OVER-TAILNET.md](docs/OVER-TAILNET.md): cable-free deploys on iOS 27.
 - [docs/SHIPPING.md](docs/SHIPPING.md): `ship.sh` signing options.
 - [docs/DISTROS.md](docs/DISTROS.md): Ubuntu, Fedora, NixOS.
+- [docs/OTHER-PLATFORMS.md](docs/OTHER-PLATFORMS.md): tvOS, watchOS and
+  visionOS apps (full mode; builds and signs, device installs not yet).
 - [docs/CRASH-SYMBOLICATION.md](docs/CRASH-SYMBOLICATION.md): reading crash
   reports on Linux.
 - [sdk-free/README.md](sdk-free/README.md): the no-Xcode mode.
 - [flutter/README.md](flutter/README.md): the Flutter pipeline.
 - [kmp/README.md](kmp/README.md): the iOS framework of a Kotlin
   Multiplatform app, linked on Linux, and the app around it.
-- [FINDINGS.md](FINDINGS.md): dated findings and fixes, with supporting
-  test records under `receipts/`.
+- [dotnet/README.md](dotnet/README.md): .NET for iOS apps on Linux: the iOS
+  workload, its Mac parts and what stands in for them, NativeAOT.
+
 
 ## Notes
 

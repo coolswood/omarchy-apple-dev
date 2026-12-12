@@ -5,6 +5,9 @@ set -uo pipefail
 here=$(dirname "$(readlink -f "$0")")
 repo=$here/..
 cd "$repo" || exit 1
+# The ibtool tests check what tools/ibtool itself refuses: on a machine with Swift Build installed
+# (swiftbuild/install.sh) it would hand those inputs to sweetpad's ibtool instead and succeed.
+export OAD_IBTOOL_STRICT=1
 fail=0
 tmp_selftest=$(mktemp)
 trap 'rm -f "$tmp_selftest"' EXIT
@@ -42,6 +45,9 @@ python3 tests/asc/appex-seal.py || fail=1
 echo "== tests/test_*.py (unittest)"
 python3 -m unittest discover -s tests -p 'test_*.py' || fail=1
 
+echo "== sdk-free/test_*.py (unittest)"
+python3 -m unittest discover -s sdk-free -p 'test_*.py' || fail=1
+
 echo "== tools/ibmac.py mac golden (src-mac vs golden-mac)"
 bash tests/ibtool/check-golden.sh || fail=1
 
@@ -52,14 +58,35 @@ else
   echo "FAIL ibtool self-test"; sed 's/^/  /' "$tmp_selftest"; fail=1
 fi
 
+echo "== tests/ship-device-stamp/check.sh"
+bash tests/ship-device-stamp/check.sh || fail=1
+
 echo "== tests/install-mode.sh"
 bash tests/install-mode.sh || fail=1
 
 echo "== tests/install-venv/run.sh"
 bash tests/install-venv/run.sh || fail=1
 
+echo "== tests/lldb-ios-shadow/check.sh"
+bash tests/lldb-ios-shadow/check.sh || fail=1
+
 echo "== tests/sdk-state/check.sh"
 bash tests/sdk-state/check.sh || fail=1
+
+echo "== tests/appledouble/check.sh"
+bash tests/appledouble/check.sh || fail=1
+
+echo "== tests/watchos-chained-fixups/run.sh"
+bash tests/watchos-chained-fixups/run.sh || fail=1
+
+echo "== tests/actool-tvos-flags/run.sh"
+bash tests/actool-tvos-flags/run.sh || fail=1
+
+echo "== tests/actool-tvos-brandassets/run.sh"
+bash tests/actool-tvos-brandassets/run.sh || fail=1
+
+echo "== tests/simulators/run.sh"
+bash tests/simulators/run.sh || fail=1
 
 echo "== tests/flutter-dart-symbols/run.sh"
 bash tests/flutter-dart-symbols/run.sh || fail=1
