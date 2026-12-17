@@ -13,10 +13,16 @@ import argparse
 import asyncio
 import os
 import plistlib
+import socket
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-PORT_SCAN = range(49152, 49168)
+PORT_SCAN = range(49152, 49168)  # classic iOS window, checked first
+WIDE_SCAN = range(49152, 65536)  # full ephemeral range: where the listener actually lives
+WIDE_THREADS = 256
+PROBE_TIMEOUT = 1  # seconds per bare TCP probe
+WIDE_BUDGET = 120  # seconds; on a dead path every probe times out, so give up instead of hanging
 RECORD_DIR = Path.home() / ".local/share/pymobiledevice3"
 
 
@@ -61,14 +67,75 @@ async def connect(udid, host, port):
     return svc
 
 
+def tcp_probe(host, port):
+    """One bare TCP connect, classified: "open", "refused" or "timeout".
+
+    iOS keeps some non-pairing ports accepting connections and stalling, so
+    "open" is only a candidate — the RemotePairing handshake decides later.
+    """
+    try:
+        with socket.create_connection((host, port), timeout=PROBE_TIMEOUT):
+            return "open"
+    except OSError as e:
+        return "refused" if isinstance(e, ConnectionRefusedError) else "timeout"
+
+
+async def wide_scan(udid, host, last):
+    """Sweep the whole ephemeral range when the fast window has no taker.
+
+    The listener port is phone-specific (49207 and 63200 measured on two
+    phones) and moves across network changes, so it is searched, never
+    hardcoded. Phase 1 fans out bare TCP probes: on a live path closed ports
+    answer refused almost instantly (~10 s for the whole range), on a dead
+    path every probe burns its timeout and the budget ends the scan. Phase 2
+    runs the real RemotePairing handshake over the open candidates one by one
+    — the first one that completes it is the tunnel port.
+    """
+    print(f"fast window {PORT_SCAN.start}-{PORT_SCAN.stop - 1} empty -> wide scan "
+          f"{WIDE_SCAN.start}-{WIDE_SCAN.stop - 1} ({WIDE_THREADS} threads, ~{WIDE_BUDGET} s budget)",
+          file=sys.stderr, flush=True)
+    opens, refused, timeouts = [], 0, 0
+    with ThreadPoolExecutor(max_workers=WIDE_THREADS) as pool:
+        futures = {pool.submit(tcp_probe, host, p): p for p in WIDE_SCAN}
+        try:
+            for fut in as_completed(futures, timeout=WIDE_BUDGET):
+                status = fut.result()
+                if status == "open":
+                    opens.append(futures[fut])
+                elif status == "refused":
+                    refused += 1
+                else:
+                    timeouts += 1
+        except TimeoutError:
+            pass  # budget spent; leaving the pool waits out the in-flight probes (<= PROBE_TIMEOUT)
+    if not opens:
+        if refused == 0 and timeouts == len(WIDE_SCAN):
+            sys.exit(f"dead path: all {len(WIDE_SCAN)} ports timed out on {host} — the phone is asleep or on cellular (no Wi-Fi)")
+        sys.exit(f"no RemotePairing service answered on {host}: {last!r}")
+    print(f"found open port(s) {', '.join(map(str, sorted(opens)))} — validating the RemotePairing handshake",
+          file=sys.stderr, flush=True)
+    for p in sorted(opens):
+        try:
+            svc = await connect(udid, host, p)
+        except Exception as e:  # a non-pairing listener fails the handshake in assorted ways
+            print(f"port {p}: not RemotePairing ({type(e).__name__})", file=sys.stderr, flush=True)
+            last = e
+        else:
+            print(f"found RemotePairing listener on port {p}", file=sys.stderr, flush=True)
+            return svc
+    sys.exit(f"no RemotePairing service answered on {host}: {last!r}")
+
+
 async def find_service(udid, host, port):
+    if port:  # an explicit --port means the caller knows better: no discovery
+        return await connect(udid, host, port)
     last = None
-    for p in [port] if port else PORT_SCAN:
+    for p in PORT_SCAN:
         try:
             return await connect(udid, host, p)
         except (OSError, TimeoutError, asyncio.TimeoutError) as e:
             last = e
-    sys.exit(f"no RemotePairing service answered on {host}: {last!r}")
+    return await wide_scan(udid, host, last)
 
 
 async def tunnel(args):
@@ -89,7 +156,7 @@ def main():
         return pair()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("host")
-    ap.add_argument("--port", type=int, help="RemotePairing port (default: scan 49152-49167)")
+    ap.add_argument("--port", type=int, help="RemotePairing port (default: scan 49152-49167, then the whole 49152-65535 range)")
     ap.add_argument("--hold", type=int, default=3600, help="seconds to keep the tunnel open")
     ap.add_argument("--udid")
     args = ap.parse_args()

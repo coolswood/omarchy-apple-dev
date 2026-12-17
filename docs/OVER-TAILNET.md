@@ -15,8 +15,13 @@ The phone offers two control doors:
 | RemotePairing (`_remotepairing._tcp`) | 49152 in our runs | Answers. The pairing record decides who may use it, not the sender's address. |
 
 So the route is: pair-verify against the RemotePairing port with the record from the USB pairing, open the CoreDevice
-tunnel, then use the tunnel's RSD address for every command. mDNS does not cross Tailscale, so you give the
-phone's tailnet address and the tool scans ports 49152 to 49167.
+tunnel, then use the tunnel's RSD address for every command. mDNS does not cross Tailscale, so you give the phone's
+tailnet address and the tool finds the RemotePairing port itself: it tries the classic window 49152-49167 first, and
+when the window is empty it sweeps the whole ephemeral range 49152-65535 (256 parallel probes, ~2 min budget) and
+validates every open port with a real pair-verify handshake — several ports accept TCP, but only the real one
+completes it. The port is phone-specific (49207 and 63200 measured on two phones) and moves across network changes,
+so it is searched, never hardcoded. `--port P` skips the search; on a dead path the sweep gives up with
+"dead path: all ports timed out" instead of hanging.
 
 ## One-time setup (phone on USB, 2 minutes)
 
@@ -55,7 +60,9 @@ not yet proven on a phone. The same flag works on the cable path, `./device-run.
 ## Install with no mDNS (Tailscale, or a plain IP)
 
 Xcode finds a wireless phone with mDNS (Bonjour). This route does not use mDNS. You give the phone's IP address, and
-`tools/tailnet-tunnel.py` connects to it directly and scans the RemotePairing ports 49152 to 49167 (or use `--port`).
+`tools/tailnet-tunnel.py` connects to it directly and finds the RemotePairing port itself: the fast window
+49152-49167 first, then a wide 49152-65535 sweep whose open ports are checked with the pair-verify handshake
+(or pin the port with `--port`).
 
 Install a signed ipa, one command:
 
@@ -72,6 +79,9 @@ sudo -v
 ```
 
 Both commands need the one-time USB pairing above, iOS 27, and Python 3.13 or newer.
+
+In cognitive_psy, `scripts/ship-dev.sh` drives the same tunnel for dev installs and takes `PHONE_PORT=<port>` as a
+manual override — normally not needed, the tool finds the port itself.
 
 What is measured and what is not:
 
@@ -168,7 +178,7 @@ left with a suspended app.
 
 | You see | Meaning | Fix |
 |---|---|---|
-| `ConnectionRefusedError` on every port 49152-49167 | The phone has no Wi-Fi up (cellular only), or Tailscale is off | Turn Wi-Fi on; check `tailscale --socket=/run/tailscale/tailscaled-hs.sock status` shows the phone online (on this box the phone is on the headscale socket, node `localhost`) |
+| `dead path: all ports timed out` (or `ConnectionRefusedError` on every port) | Timeouts mean a dead path: the phone is asleep, on cellular (no Wi-Fi), or Tailscale is off. Refusals mean the phone is reachable but no RemotePairing listener is up yet | Turn Wi-Fi on, unlock the phone; check `tailscale --socket=/run/tailscale/tailscaled-hs.sock status` shows the phone online (on this box the phone is on the headscale socket, node `localhost`) |
 | `tailscale ping` times out | Tailscale is off on the phone, or the phone is asleep with no network | Open the Tailscale app |
 | `ConnectionTerminatedError` right after connect | The pairing record does not match this host | Re-copy the record made by `tailnet-tunnel.py pair` (it pins the host identifier) |
 | `NO_CIPHERS_AVAILABLE` | Python without TLS-PSK ciphers (uv standalone builds) | Use distribution Python 3.13 or newer |
