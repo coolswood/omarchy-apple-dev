@@ -721,10 +721,10 @@ fi
 "$HOME/.local/bin/rcodesign" --version
 # ipsw extracts the Swift runtime dylibs from an iPhone's shared cache for LLDB (device-run.sh
 # --lldb, FINDINGS.md 56); pinned + checksummed.
-IPSW_VERSION=3.1.761
+IPSW_VERSION=3.1.763
 case "$(uname -m)" in
-  aarch64) ipsw_arch=arm64 ipsw_sha=5e41ba5e489cd3f6b7eb37eb06a17ca92c08125f5ff3acab359406fb6f20935b ;;
-  x86_64) ipsw_arch=x86_64 ipsw_sha=be7d6e57a1efa3916da6be36789ead95a10cf576ed5a49b997d830a0608dbf85 ;;
+  aarch64) ipsw_arch=arm64 ipsw_sha=86565e70f600e0dd198ef7249896cf114259f2e6b8267f406356ec96fdd2124d ;;
+  x86_64) ipsw_arch=x86_64 ipsw_sha=9276aae126aecb53bbcb30c66c893dde2f796e39e1a8d2ad4aee22b9ef8acea2 ;;
 esac
 if ! "$HOME/.local/bin/ipsw" version 2>/dev/null | grep -q "$IPSW_VERSION"; then
   ipsw_tmp=$(mktemp -d)
