@@ -15,10 +15,13 @@ Rows (expected results written before the code):
   4  relative paths (key.pem, cert.der in the working directory) -> links that read back the originals
   5  ship-signing already holds a regular file that is not the given key -> refused, the file untouched
   6  a stale link in ship-signing that points elsewhere -> replaced by a link to the given file
+  7  a profile that grants a default Data Protection class -> the entitlements carry that class
+  8  a profile that grants none -> the entitlements name none
 Mutants (each must fail its row; checked by hand when the test was written):
   M1  link to the path as given, not made absolute -> row 4
   M2  unlink the destination without comparing it with the source -> rows 2 and 3
   M3  drop the refusal of a regular file -> row 5
+  M4  do not copy the Data Protection class from the profile -> row 7
 """
 import datetime
 import importlib.util
@@ -157,6 +160,22 @@ class GivenIdentityInstallTests(unittest.TestCase):
         (self.out / "cert.der").symlink_to(self.root / "gone.der")
         self.run_given(key, cert)
         self.assertSigningInputs()
+
+    def signed_entitlements(self, **granted):
+        raw = self.profile.read_bytes()
+        profile = plistlib.loads(raw[raw.index(b"<?xml"):raw.index(b"</plist>") + 8])
+        profile["Entitlements"].update(granted)
+        self.profile.write_bytes(b"CMS-WRAPPER" + plistlib.dumps(profile) + b"CMS-TRAILER")
+        self.run_given(*self.place(self.keep))
+        return plistlib.loads((self.out / "entitlements.plist").read_bytes())
+
+    def test_row7_the_granted_data_protection_class_is_signed(self):
+        key = "com.apple.developer.default-data-protection"
+        self.assertEqual(self.signed_entitlements(**{key: "NSFileProtectionComplete"})[key],
+                         "NSFileProtectionComplete")
+
+    def test_row8_no_data_protection_without_a_grant(self):
+        self.assertNotIn("com.apple.developer.default-data-protection", self.signed_entitlements())
 
 
 if __name__ == "__main__":
