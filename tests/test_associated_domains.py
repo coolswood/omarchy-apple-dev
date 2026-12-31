@@ -21,7 +21,8 @@ def signer_namespace():
     if {node.name for node in tree.body} != names:
         raise AssertionError('signer patch must contain the complete functions under test')
     namespace = dict(os=os, Path=Path, plistlib=plistlib, hashlib=hashlib, APP_GROUPS=[],
-                     APS_KEY='aps-environment', SIWA_KEY='com.apple.developer.applesignin')
+                     APS_KEY='aps-environment', SIWA_KEY='com.apple.developer.applesignin',
+                     DATA_PROTECTION_KEY='com.apple.developer.default-data-protection')
     def die(message):
         raise SystemExit(message)
     namespace['die'] = die

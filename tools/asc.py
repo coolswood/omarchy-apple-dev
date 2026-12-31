@@ -828,6 +828,7 @@ def requested_associated_domains():
 
 APS_KEY = "aps-environment"
 SIWA_KEY = "com.apple.developer.applesignin"
+DATA_PROTECTION_KEY = "com.apple.developer.default-data-protection"
 
 
 def requested_capabilities():
@@ -890,7 +891,8 @@ def link_signing_file(dest, src):
 def install_all_bundles(app_dir, out_dir, prov_for, key_path, cert_path):
     """For every bundle (app + each PlugIns/*.appex): embed the profile, write a per-bundle
     entitlements plist (application-identifier, team-identifier, beta-reports-active if granted,
-    get-task-allow false; com.apple.security.application-groups if the profile grants it; if a
+    get-task-allow false; com.apple.security.application-groups and the default Data Protection
+    class if the profile grants them, as both are switched on per bundle id; if a
     requested APP_GROUPS group is dropped, emit one warning naming it)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -907,6 +909,10 @@ def install_all_bundles(app_dir, out_dir, prov_for, key_path, cert_path):
             "keychain-access-groups")
             if k in granted}
         entitlements["get-task-allow"] = False
+        # The profile names one class, the one chosen for this bundle id. Dropping it leaves the
+        # bundle's files readable on a locked phone, and WidgetKit keeps showing a widget's content.
+        if DATA_PROTECTION_KEY in granted:
+            entitlements[DATA_PROTECTION_KEY] = granted[DATA_PROTECTION_KEY]
         if path == Path(app_dir) and requested_domains:
             domain_key = "com.apple.developer.associated-domains"
             if not associated_domains_allowed(requested_domains, granted.get(domain_key, [])):
